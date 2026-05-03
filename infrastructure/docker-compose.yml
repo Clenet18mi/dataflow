@@ -1,0 +1,119 @@
+version: "3.9"
+
+services:
+
+  # ─── Data Warehouse ───────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-datawarehouse}
+      POSTGRES_USER: ${POSTGRES_USER:-dataflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Orchestration ────────────────────────────────────────
+  airflow-webserver:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.airflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://${POSTGRES_USER:-dataflow}:${POSTGRES_PASSWORD:-changeme}@postgres/${POSTGRES_DB:-datawarehouse}
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__WEBSERVER__SECRET_KEY=${AIRFLOW_SECRET_KEY:-supersecret}
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+    volumes:
+      - ../airflow/dags:/opt/airflow/dags
+      - ../airflow/plugins:/opt/airflow/plugins
+      - airflow_logs:/opt/airflow/logs
+      - ../.env:/opt/airflow/.env
+    ports:
+      - "8080:8080"
+    command: webserver
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  airflow-scheduler:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.airflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://${POSTGRES_USER:-dataflow}:${POSTGRES_PASSWORD:-changeme}@postgres/${POSTGRES_DB:-datawarehouse}
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+    volumes:
+      - ../airflow/dags:/opt/airflow/dags
+      - ../airflow/plugins:/opt/airflow/plugins
+      - airflow_logs:/opt/airflow/logs
+      - ../.env:/opt/airflow/.env
+    command: scheduler
+
+  # ─── Traitement Spark ─────────────────────────────────────
+  spark-master:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.spark
+    environment:
+      - SPARK_MODE=master
+      - SPARK_RPC_AUTHENTICATION_ENABLED=no
+      - SPARK_RPC_ENCRYPTION_ENABLED=no
+      - SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED=no
+      - SPARK_SSL_ENABLED=no
+    ports:
+      - "8090:8080"   # Spark UI
+      - "7077:7077"   # Spark master port
+
+  spark-worker:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.spark
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_WORKER_MEMORY=2g
+      - SPARK_WORKER_CORES=2
+      - SPARK_RPC_AUTHENTICATION_ENABLED=no
+      - SPARK_RPC_ENCRYPTION_ENABLED=no
+      - SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED=no
+      - SPARK_SSL_ENABLED=no
+    depends_on:
+      - spark-master
+
+  # ─── Visualisation ────────────────────────────────────────
+  metabase:
+    image: metabase/metabase:v0.47.9
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      - MB_DB_TYPE=postgres
+      - MB_DB_HOST=postgres
+      - MB_DB_PORT=5432
+      - MB_DB_USER=${POSTGRES_USER:-dataflow}
+      - MB_DB_PASS=${POSTGRES_PASSWORD:-changeme}
+      - MB_DB_DBNAME=${POSTGRES_DB:-datawarehouse}
+    volumes:
+      - metabase_data:/metabase-data
+
+volumes:
+  postgres_data:
+  airflow_logs:
+  metabase_data:

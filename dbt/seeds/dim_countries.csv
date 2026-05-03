@@ -1,0 +1,11 @@
+country_code,country_name,continent,is_euro_zone
+FR,France,Europe,true
+US,United States,North America,false
+GB,United Kingdom,Europe,false
+DE,Germany,Europe,true
+ES,Spain,Europe,true
+IT,Italy,Europe,true
+CA,Canada,North America,false
+JP,Japan,Asia,false
+CN,China,Asia,false
+IN,India,Asia,false

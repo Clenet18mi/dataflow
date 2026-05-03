@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: bronze
+    database: datawarehouse
+    schema: raw
+    tables:
+      - name: raw_orders
+        description: "Raw order data from PostgreSQL"
+        loaded_at_field: _ingested_at
+      - name: raw_sessions
+        description: "Raw session data from REST API"
+        loaded_at_field: _ingested_at
+      - name: raw_products
+        description: "Raw product data from CSV"
+        loaded_at_field: _ingested_at

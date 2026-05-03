@@ -1,0 +1,21 @@
+dataflow:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: localhost
+      user: dataflow
+      password: changeme
+      port: 5432
+      dbname: datawarehouse
+      schema: public
+      threads: 4
+    docker:
+      type: postgres
+      host: postgres
+      user: dataflow
+      password: changeme
+      port: 5432
+      dbname: datawarehouse
+      schema: public
+      threads: 4
