@@ -1,122 +1,58 @@
-# ingestion/loaders/bronze_loader.py
-
 import hashlib
 import json
+import uuid
 from datetime import datetime
-from typing import Iterator, Dict, Any, List, Optional
-import sqlalchemy as sa
-from sqlalchemy import text
-from ingestion.utils.logger import get_logger
-from ingestion.utils.schema_validator import SchemaValidator
+from sqlalchemy import create_engine, text
 import os
+from ingestion.utils.logger import get_logger
+
+logger = get_logger("bronze_loader")
+DB_URL = os.getenv("DATABASE_URL", "postgresql://dataflow:changeme@localhost:5432/datawarehouse")
+engine = create_engine(DB_URL)
 
 class BronzeLoader:
-    """
-    Loads raw data into the Bronze layer.
-    Adds metadata for traceability and handles quarantine for invalid records.
-    """
-
-    def __init__(self, source_name: str, db_url: Optional[str] = None):
+    def __init__(self, source_name: str, run_id: str):
         self.source_name = source_name
-        if not db_url:
-            user = os.getenv("POSTGRES_USER", "dataflow")
-            password = os.getenv("POSTGRES_PASSWORD", "changeme")
-            db = os.getenv("POSTGRES_DB", "datawarehouse")
-            host = os.getenv("POSTGRES_HOST", "localhost")
-            db_url = f"postgresql://{user}:{password}@{host}/{db}"
-            
-        self.engine = sa.create_engine(db_url)
-        self.logger = get_logger(f"loader.bronze.{source_name}")
+        self.run_id = run_id
 
-    def _compute_hash(self, record: Dict[str, Any]) -> str:
-        """Computes MD5 hash of the record for deduplication."""
-        record_str = json.dumps(record, sort_keys=True, default=str)
-        return hashlib.md5(record_str.encode()).hexdigest()
+    def _generate_row_hash(self, data: dict) -> str:
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
-    def load_with_quarantine(
-        self, 
-        records: Iterator[Dict[str, Any]], 
-        target_table: str, 
-        run_id: str,
-        validator: Optional[SchemaValidator] = None
-    ) -> Dict[str, int]:
-        """
-        Separates valid and invalid records. 
-        Valid records go to raw schema, invalid to quarantine schema.
-        """
-        valid_batch = []
-        rejected_batch = []
-        
-        counts = {"loaded": 0, "rejected": 0}
-        batch_size = 1000
-        
-        for record in records:
-            errors = validator.validate(record) if validator else []
+    def load_with_quarantine(self, data_list: list, validator=None):
+        valid_rows = []
+        quarantine_rows = []
+
+        for row in data_list:
+            rejection_reason = None
+            if validator:
+                errors = validator.validate(row)
+                if errors:
+                    rejection_reason = "; ".join(errors)
             
-            if errors:
-                rejected_record = {
-                    **record,
-                    "_rejection_reason": "; ".join(errors),
-                    "_rejected_at": datetime.utcnow().isoformat(),
-                    "_run_id": run_id,
-                    "_source_name": self.source_name
-                }
-                rejected_batch.append(rejected_record)
+            if rejection_reason:
+                quarantine_rows.append({**row, "_rejection_reason": rejection_reason})
             else:
-                enriched_record = {
-                    **record,
-                    "_ingested_at": datetime.utcnow().isoformat(),
+                valid_rows.append({
+                    **row,
+                    "_ingested_at": datetime.utcnow(),
                     "_source_name": self.source_name,
-                    "_run_id": run_id,
-                    "_row_hash": self._compute_hash(record)
-                }
-                valid_batch.append(enriched_record)
-                
-            # Periodic flush
-            if len(valid_batch) >= batch_size:
-                self._bulk_insert(valid_batch, f"raw.raw_{target_table}")
-                counts["loaded"] += len(valid_batch)
-                valid_batch = []
-                
-            if len(rejected_batch) >= batch_size:
-                self._bulk_insert(rejected_batch, f"quarantine.raw_{target_table}")
-                counts["rejected"] += len(rejected_batch)
-                rejected_batch = []
-                
-        # Final flush
-        if valid_batch:
-            self._bulk_insert(valid_batch, f"raw.raw_{target_table}")
-            counts["loaded"] += len(valid_batch)
-            
-        if rejected_batch:
-            self._bulk_insert(rejected_batch, f"quarantine.raw_{target_table}")
-            counts["rejected"] += len(rejected_batch)
-            
-        if counts["rejected"] > 0:
-            total = counts["loaded"] + counts["rejected"]
-            self.logger.warning(
-                f"Quarantine: {counts['rejected']} records rejected "
-                f"({counts['rejected'] / total:.1%})"
-            )
-            
-        return counts
+                    "_run_id": self.run_id,
+                    "_row_hash": self._generate_row_hash(row)
+                })
 
-    def _bulk_insert(self, records: List[Dict[str, Any]], table_path: str):
-        """Performs a bulk insert into PostgreSQL."""
-        if not records:
-            return
-            
-        # Use pandas for efficient bulk insert (to_sql)
-        import pandas as pd
-        df = pd.DataFrame(records)
-        schema, table = table_path.split('.')
+        self._insert_data("raw", f"raw_{self.source_name}", valid_rows)
+        self._insert_data("quarantine", self.source_name, quarantine_rows)
         
-        df.to_sql(
-            table, 
-            self.engine, 
-            schema=schema, 
-            if_exists='append', 
-            index=False,
-            method='multi',
-            chunksize=1000
-        )
+        logger.info(f"Loaded {len(valid_rows)} valid rows. Quarantined {len(quarantine_rows)} rows.")
+        return len(valid_rows), len(quarantine_rows)
+
+    def _insert_data(self, schema: str, table: str, rows: list):
+        if not rows:
+            return
+        
+        # Simple bulk insert implementation
+        columns = rows[0].keys()
+        query = text(f"INSERT INTO {schema}.{table} ({', '.join(columns)}) VALUES ({', '.join([':'+c for c in columns])})")
+        
+        with engine.begin() as conn:
+            conn.execute(query, rows)

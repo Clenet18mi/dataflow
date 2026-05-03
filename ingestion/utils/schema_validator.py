@@ -1,43 +1,24 @@
-# ingestion/utils/schema_validator.py
-
-from typing import Dict, Any, List, Optional, Type, Union
+from typing import Dict, List, Any, Optional
 
 class SchemaValidator:
-    """
-    Simple schema validator for ingestion records.
-    Validates types and presence of mandatory fields.
-    """
-
-    def __init__(self, schema: Dict[str, Dict[str, Any]]):
-        """
-        schema = {
-            "field_name": {"type": type, "required": bool},
-            ...
-        }
-        """
+    def __init__(self, schema: Dict[str, type], required_fields: List[str]):
         self.schema = schema
+        self.required_fields = required_fields
 
-    def validate(self, record: Dict[str, Any]) -> List[str]:
-        """
-        Validates a single record. Returns a list of error messages.
-        Empty list means the record is valid.
-        """
+    def validate(self, data: Dict[str, Any]) -> List[str]:
         errors = []
         
-        for field, rules in self.schema.items():
-            # Check required fields
-            if rules.get("required", False) and field not in record:
-                errors.append(f"Missing required field: '{field}'")
-                continue
-            
-            # Check types if field is present
-            if field in record and record[field] is not None:
-                expected_type = rules.get("type")
-                if expected_type and not isinstance(record[field], expected_type):
-                    actual_type = type(record[field]).__name__
+        # Check missing fields
+        for field in self.required_fields:
+            if field not in data:
+                errors.append(f"Missing required field: {field}")
+        
+        # Check types
+        for field, value in data.items():
+            if field in self.schema and value is not None:
+                if not isinstance(value, self.schema[field]):
                     errors.append(
-                        f"Invalid type for '{field}': expected {expected_type.__name__}, "
-                        f"got {actual_type}"
+                        f"Invalid type for {field}: expected {self.schema[field]}, got {type(value)}"
                     )
-                    
+        
         return errors
