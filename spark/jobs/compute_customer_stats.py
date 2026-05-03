@@ -1,42 +1,26 @@
-# spark/jobs/compute_customer_stats.py
-
-import argparse
-import os
-from pyspark.sql import functions as F
+from pyspark.sql.functions import count, sum, avg, min, max
 from spark.utils.spark_session import get_spark_session
+from spark.utils.schema_definitions import ORDER_SCHEMA
+import argparse
 
-def compute_customer_stats():
+def run_stats(date):
     spark = get_spark_session("CustomerStats")
     
-    url = f"jdbc:postgresql://{os.getenv('POSTGRES_HOST', 'localhost')}:5432/{os.getenv('POSTGRES_DB', 'datawarehouse')}"
-    properties = {
-        "user": os.getenv("POSTGRES_USER", "dataflow"),
-        "password": os.getenv("POSTGRES_PASSWORD", "changeme"),
-        "driver": "org.postgresql.Driver"
-    }
-
-    orders = spark.read.jdbc(url, "raw.raw_orders", properties=properties)
-
-    # Aggregate by customer
-    stats = orders.groupBy("customer_id").agg(
-        F.count("order_id").alias("total_orders"),
-        F.sum("total_amount").alias("total_revenue"),
-        F.avg("total_amount").alias("avg_order_value"),
-        F.min("created_at").alias("first_order_date"),
-        F.max("created_at").alias("last_order_date")
-    ).withColumn(
-        "days_since_last_order",
-        F.datediff(F.current_date(), F.col("last_order_date"))
-    ).withColumn(
-        "customer_segment",
-        F.when(F.col("total_revenue") > 1000, "Platinum")
-         .when(F.col("total_revenue") > 500, "Gold")
-         .when(F.col("total_revenue") > 100, "Silver")
-         .otherwise("Bronze")
+    df = spark.read.schema(ORDER_SCHEMA).parquet(f"data/staging/orders/{date}")
+    
+    stats_df = df.groupBy("customer_id").agg(
+        count("order_id").alias("nb_orders"),
+        sum("total_amount").alias("total_revenue"),
+        avg("total_amount").alias("avg_order_value"),
+        min("created_at").alias("first_order"),
+        max("created_at").alias("last_order")
     )
-
-    stats.write.jdbc(url, "intermediate.customer_stats", mode="overwrite", properties=properties)
-    print(f"Customer stats compute complete. Customers processed: {stats.count()}")
+    
+    stats_df.write.mode("overwrite").parquet(f"data/intermediate/customer_stats/{date}")
+    print("Customer stats computation complete.")
 
 if __name__ == "__main__":
-    compute_customer_stats()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--date", required=True)
+    args = parser.parse_args()
+    run_stats(args.date)
