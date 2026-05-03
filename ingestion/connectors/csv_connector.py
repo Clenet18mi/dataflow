@@ -1,30 +1,16 @@
-# ingestion/connectors/csv_connector.py
-
 import pandas as pd
-from typing import Iterator, Dict, Any, Optional
 from ingestion.connectors.base_connector import BaseConnector
+from ingestion.utils.logger import get_logger
 
-class CsvConnector(BaseConnector):
-    """
-    Connector for reading CSV files.
-    """
+logger = get_logger("csv_connector")
 
-    def __init__(self, source_name: str, **kwargs):
-        super().__init__(source_name, **kwargs)
+class CSVConnector(BaseConnector):
+    def __init__(self, file_path, sep=',', **kwargs):
+        super().__init__(**kwargs)
+        self.file_path = file_path
+        self.sep = sep
 
-    def extract(self, file_path: str, sep: str = ',', encoding: str = 'utf-8') -> Iterator[Dict[str, Any]]:
-        """
-        Reads a CSV file and yields records as dicts.
-        Uses pandas chunking for memory efficiency.
-        """
-        try:
-            # Use chunks to handle large files
-            chunks = pd.read_csv(file_path, sep=sep, encoding=encoding, chunksize=1000)
-            for chunk in chunks:
-                # Convert NaN to None for SQL compatibility
-                chunk = chunk.where(pd.notnull(chunk), None)
-                for _, row in chunk.iterrows():
-                    yield row.to_dict()
-        except Exception as e:
-            self.logger.error(f"Error reading CSV {file_path}: {str(e)}")
-            raise e
+    def extract(self, **kwargs):
+        logger.info(f"Lecture du fichier CSV : {self.file_path}")
+        df = pd.read_csv(self.file_path, sep=self.sep)
+        return df.to_dict(orient='records')
