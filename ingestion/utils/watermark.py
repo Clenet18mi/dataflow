@@ -1,62 +1,29 @@
-# ingestion/utils/watermark.py
-
 from datetime import datetime
-from typing import Optional
-import sqlalchemy as sa
-from sqlalchemy import text
-from ingestion.utils.logger import get_logger
+from sqlalchemy import create_engine, text
 import os
+from ingestion.utils.logger import get_logger
 
-class WatermarkManager:
-    """
-    Manages incremental ingestion watermarks stored in metadata table.
-    """
+logger = get_logger("watermark")
 
-    def __init__(self, db_url: Optional[str] = None):
-        if not db_url:
-            user = os.getenv("POSTGRES_USER", "dataflow")
-            password = os.getenv("POSTGRES_PASSWORD", "changeme")
-            db = os.getenv("POSTGRES_DB", "datawarehouse")
-            host = os.getenv("POSTGRES_HOST", "localhost")
-            db_url = f"postgresql://{user}:{password}@{host}/{db}"
-            
-        self.engine = sa.create_engine(db_url)
-        self.logger = get_logger("utils.watermark")
+# URL de connexion DB depuis env (format SQLAlchemy)
+DB_URL = os.getenv("DATABASE_URL", "postgresql://dataflow:changeme@localhost:5432/datawarehouse")
+engine = create_engine(DB_URL)
 
-    def get_last_watermark(self, source: str, default_date: datetime = datetime(2025, 1, 1)) -> datetime:
-        """
-        Retrieves the last processed timestamp for a given source.
-        """
-        query = text("""
-            SELECT last_processed_at 
-            FROM metadata.ingestion_watermarks 
-            WHERE source_name = :source
-        """)
-        
-        with self.engine.connect() as conn:
-            result = conn.execute(query, {"source": source}).fetchone()
-            
-        if result:
-            return result[0]
-            
-        self.logger.info(f"No watermark found for {source}, using default: {default_date}")
-        return default_date
+def get_last_watermark(source: str) -> datetime:
+    query = text("SELECT last_watermark FROM metadata.ingestion_watermarks WHERE source_name = :source")
+    with engine.connect() as conn:
+        result = conn.execute(query, {"source": source}).fetchone()
+    
+    if result:
+        return result[0]
+    return datetime(2025, 1, 1)
 
-    def update_watermark(self, source: str, new_watermark: datetime) -> None:
-        """
-        Updates or inserts the watermark for a given source.
-        """
-        query = text("""
-            INSERT INTO metadata.ingestion_watermarks (source_name, last_processed_at, updated_at)
-            VALUES (:source, :watermark, NOW())
-            ON CONFLICT (source_name) 
-            DO UPDATE SET 
-                last_processed_at = EXCLUDED.last_processed_at,
-                updated_at = NOW()
-        """)
-        
-        with self.engine.connect() as conn:
-            conn.execute(query, {"source": source, "watermark": new_watermark})
-            conn.commit()
-            
-        self.logger.info(f"Watermark updated for {source}: {new_watermark}")
+def update_watermark(source: str, new_watermark: datetime) -> None:
+    query = text("""
+        UPDATE metadata.ingestion_watermarks 
+        SET last_watermark = :wm, updated_at = CURRENT_TIMESTAMP 
+        WHERE source_name = :source
+    """)
+    with engine.begin() as conn:
+        conn.execute(query, {"wm": new_watermark, "source": source})
+    logger.info(f"Watermark mis à jour pour {source} à {new_watermark}")
