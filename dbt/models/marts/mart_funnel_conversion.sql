@@ -1,19 +1,16 @@
--- dbt/models/marts/mart_funnel_conversion.sql
-
-with sessions as (
-    select * from {{ ref('stg_sessions') }}
-),
-
-daily_funnel as (
+with funnel as (
     select
-        started_at::date as session_date,
+        date_trunc('week', started_at) as event_week,
         device_type,
-        acquisition_source,
-        count(distinct session_id) as total_sessions,
-        count(distinct case when is_converted then session_id end) as converted_sessions,
-        {{ safe_divide('count(distinct case when is_converted then session_id end)', 'count(distinct session_id)') }} as conversion_rate
-    from sessions
-    group by 1, 2, 3
+        count(session_id) as sessions,
+        sum(case when is_bounced then 1 else 0 end) as bounced_sessions,
+        count(order_id) as converted_sessions
+    from {{ ref('stg_sessions') }}
+    group by 1, 2
 )
 
-select * from daily_funnel
+select
+    *,
+    {{ safe_divide('converted_sessions', 'sessions') }} as conversion_rate,
+    {{ safe_divide('bounced_sessions', 'sessions') }} as bounce_rate
+from funnel
