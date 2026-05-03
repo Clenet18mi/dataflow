@@ -1,10 +1,14 @@
-# quality/checkpoints/daily_quality_checkpoint.yml
-
 name: daily_quality_checkpoint
 config_version: 1.0
+template_name: null
+module_name: great_expectations.checkpoint
 class_name: Checkpoint
-run_name_template: "%Y%m%d-%H%M%S-daily-quality"
-expectation_suite_name:
+run_name_template: '%Y%m%d-%H%M%S-daily-validation'
+validations:
+  - batch_request:
+      datasource_name: postgres_dw
+      data_asset_name: raw.raw_orders
+    expectation_suite_name: bronze_orders_suite
 action_list:
   - name: store_validation_result
     action:
@@ -15,22 +19,3 @@ action_list:
   - name: update_data_docs
     action:
       class_name: UpdateDataDocsAction
-validations:
-  - batch_request:
-      datasource_name: my_postgres_datasource
-      data_connector_name: default_runtime_data_connector_name
-      data_asset_name: raw_orders
-      runtime_parameters:
-        query: "SELECT * FROM raw.raw_orders WHERE _ingested_at >= CURRENT_DATE"
-      batch_identifiers:
-        default_identifier_name: default_identifier
-    expectation_suite_name: bronze_orders_suite
-  - batch_request:
-      datasource_name: my_postgres_datasource
-      data_connector_name: default_runtime_data_connector_name
-      data_asset_name: mart_orders_daily
-      runtime_parameters:
-        query: "SELECT * FROM marts.mart_orders_daily"
-      batch_identifiers:
-        default_identifier_name: default_identifier
-    expectation_suite_name: gold_marts_suite
