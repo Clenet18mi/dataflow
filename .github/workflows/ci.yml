@@ -1,31 +1,25 @@
-name: CI Pipeline
-
-on:
-  pull_request:
-    branches: [main, develop]
-  push:
-    branches: [develop]
-
+name: CI
+on: [push, pull_request]
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install black flake8 isort sqlfluff
-      - run: black --check ingestion/ spark/ airflow/
-      - run: flake8 ingestion/ spark/ airflow/
-      - run: isort --check-only ingestion/ spark/ airflow/
-      - run: cd dbt && sqlfluff lint models/
-
+      - uses: actions/checkout@v3
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with: {python-version: '3.11'}
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: pre-commit run --all-files
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install -r requirements-dev.txt
-      - run: pytest tests/unit/ -v --tb=short
+      - uses: actions/checkout@v3
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with: {python-version: '3.11'}
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Test
+        run: pytest tests/
